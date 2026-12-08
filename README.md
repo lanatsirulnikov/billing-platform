@@ -18,6 +18,7 @@ disabled or unavailable.
 - Duplicate charge protection by subscription, charge type, and billing period
 - Transaction rollback when invoice generation fails
 - PostgreSQL invoice-number allocation with row locking
+- PostgreSQL concurrency protection and integration tests for billing workers
 - Read-only invoice investigation with structured tool-call results
 - Optional OpenAI explanations with deterministic fallback
 - Docker Compose, database migrations, automated tests, linting, and CI
@@ -412,9 +413,10 @@ overage charges.
 
 ### Invoice-number allocation
 
-Invoice numbers use a monthly counter and the `INV-YYYYMM-NNN` format.
-PostgreSQL row locking serializes updates to an existing counter, and invoice
-numbers also have a database uniqueness constraint.
+Invoice numbers use a monthly counter and the `INV-YYYYMM-NNN` format. Initial
+counter creation uses PostgreSQL conflict handling, while row locking serializes
+counter increments across concurrent workers. A database uniqueness constraint
+provides an additional safeguard.
 
 ### AI boundaries and fallback
 
@@ -439,8 +441,6 @@ investigation request.
 - An overdue subscription advances one interval per generation run rather than
   generating all missed periods in one run.
 - Paused and cancelled subscriptions do not support immediate proration.
-- Concurrent billing execution has not yet been verified with a dedicated
-  PostgreSQL concurrency test.
 - Automatically generated invoices currently use USD and do not calculate tax
   or perform currency conversion.
 - AI investigation tool calls are returned in the API response but are not
@@ -452,7 +452,6 @@ investigation request.
 
 - Add authentication, authorization, and customer-scoped data access.
 - Run billing generation through a scheduler, queue, and background worker.
-- Add PostgreSQL concurrency tests for duplicate charges and invoice numbers.
 - Support full overdue-period catch-up in one billing run.
 - Add proration rules for subscription pauses, cancellations, and plan changes.
 - Define immutable finalized invoices and persistent billing audit history.
