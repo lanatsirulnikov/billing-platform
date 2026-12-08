@@ -10,6 +10,7 @@ from app.models.subscription import Subscription
 from app.models.usage_record import UsageRecord
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.orm import Session
 
 
@@ -17,10 +18,12 @@ def group_due_subscriptions_by_customer(db: Session, run_date: date):
     grouped = defaultdict(list)
 
     due_subscriptions = db.scalars(
-        select(Subscription).where(
+        select(Subscription)
+        .where(
             Subscription.is_billable.is_(True),
             Subscription.next_billing_date <= run_date,
         )
+        .with_for_update(skip_locked=True)
     ).all()
 
     for subscription in due_subscriptions:
@@ -280,20 +283,37 @@ def get_invoice_period_key(run_date: date) -> str:
 def generate_invoice_number(db: Session, run_date: date) -> str:
     period_key = get_invoice_period_key(run_date)
 
-    counter = db.scalar(
-        select(InvoiceCounter).where(InvoiceCounter.period_key == period_key).with_for_update()
+    counter_query = (
+        select(InvoiceCounter)
+        .where(InvoiceCounter.period_key == period_key)
+        .with_for_update()
     )
 
-    if not counter:
-        counter = InvoiceCounter(period_key=period_key, last_value=0)
-        db.add(counter)
-        db.flush()
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            postgresql_insert(InvoiceCounter)
+            .values(
+                period_key=period_key,
+                last_value=0,
+            )
+            .on_conflict_do_nothing(index_elements=["period_key"])
+        )
+        counter = db.scalar(counter_query)
+    else:
+        counter = db.scalar(counter_query)
+
+        if not counter:
+            counter = InvoiceCounter(
+                period_key=period_key,
+                last_value=0,
+            )
+            db.add(counter)
+            db.flush()
 
     counter.last_value += 1
     db.flush()
 
-    invoice_number = f"INV-{period_key}-{counter.last_value:03d}"
-    return invoice_number
+    return f"INV-{period_key}-{counter.last_value:03d}"
 
 
 def get_max_usage_for_period(db, subscription_id: str, current_cycle: dict) -> int:

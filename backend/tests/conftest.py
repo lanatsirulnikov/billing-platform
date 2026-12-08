@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app.db.session import Base
 from app.main import app
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -39,6 +41,39 @@ def testing_session_factory(test_engine):
         autoflush=False,
         bind=test_engine,
     )
+
+
+@pytest.fixture
+def postgres_session_factory():
+    database_url = os.getenv("TEST_DATABASE_URL")
+
+    if not database_url:
+        pytest.skip("TEST_DATABASE_URL is required for PostgreSQL integration tests")
+
+    parsed_url = make_url(database_url)
+
+    if parsed_url.get_backend_name() != "postgresql":
+        pytest.fail("TEST_DATABASE_URL must use PostgreSQL")
+
+    if not parsed_url.database or not parsed_url.database.endswith("_test"):
+        pytest.fail("TEST_DATABASE_URL must point to a database ending in '_test'")
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    factory = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+
+    try:
+        yield factory
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -82,6 +117,7 @@ def client(db_session):
         yield test_client
 
     app.dependency_overrides.clear()
+
 
 @pytest.fixture(autouse=True)
 def disable_billing_ai_by_default(monkeypatch):

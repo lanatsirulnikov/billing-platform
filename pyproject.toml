@@ -8,3 +8,8 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "backend/migrations/versions/*.py" = ["I001"]
+
+[tool.pytest.ini_options]
+markers = [
+    "postgres: requires a PostgreSQL test database",
+]
